@@ -1,0 +1,135 @@
+{
+  "id": "wf-error-handler",
+  "name": "00 - Error handler",
+  "active": true,
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "1f3693e0-c68d-549f-b5de-8e7e0f9f7e81",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Redaction first: never forward payloads, only where and why it failed.\nconst e = $json;\nconst msg = String((e.execution && e.execution.error && e.execution.error.message) || 'unknown error').slice(0, 300);\nconst text = `[n8n] workflow \"${e.workflow && e.workflow.name}\" failed at node \"${e.execution && e.execution.lastNodeExecuted}\" `\n  + `(execution ${e.execution && e.execution.id}): ${msg}`;\nreturn [{ json: { text, hasWebhook: Boolean($env.ALERT_WEBHOOK_URL) } }];"
+      },
+      "id": "a4e76d8f-8411-55ba-b4e1-8b7be2862817",
+      "name": "Summarise (no payload)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "502bd577-c1c9-5ef9-8cbe-3b51efe66e4f",
+              "leftValue": "={{ $json.hasWebhook }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "c7955305-3f5b-5951-b3bd-eee841ee964d",
+      "name": "Alert URL configured?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        480,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.ALERT_WEBHOOK_URL }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ text: $json.text }) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "92a7be66-4deb-54db-a18a-a179aa9ab814",
+      "name": "Send alert",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        -80
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Summarise (no payload)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Summarise (no payload)": {
+      "main": [
+        [
+          {
+            "node": "Alert URL configured?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Alert URL configured?": {
+      "main": [
+        [
+          {
+            "node": "Send alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveExecutionProgress": false,
+    "executionTimeout": 120
+  },
+  "pinData": {},
+  "tags": [],
+  "meta": {
+    "templateCredsSetupCompleted": true
+  }
+}

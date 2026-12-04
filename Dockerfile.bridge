@@ -1,0 +1,19 @@
+# The bridge uses only the Python standard library; the two business repositories are pulled at a chosen ref.
+FROM python:3.12-slim
+
+ARG FACTURAS_REF=main
+ARG SOPORTE_REF=main
+ADD https://github.com/crisvd/facturas-chile.git#${FACTURAS_REF} /opt/facturas-chile
+ADD https://github.com/crisvd/agente-soporte-hitl.git#${SOPORTE_REF} /opt/agente-soporte-hitl
+
+RUN useradd --system --create-home --uid 10001 bridge && mkdir /data && chown bridge /data
+WORKDIR /app
+COPY bridge /app/bridge
+
+ENV FACTURAS_PATH=/opt/facturas-chile SOPORTE_PATH=/opt/agente-soporte-hitl \
+    BRIDGE_DATA_DIR=/data BRIDGE_HOST=0.0.0.0 BRIDGE_PORT=8088 PYTHONUNBUFFERED=1
+USER bridge
+EXPOSE 8088
+HEALTHCHECK --interval=5s --timeout=3s --retries=12 \
+  CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8088/healthz', timeout=2)"
+CMD ["python", "-m", "bridge.server"]

@@ -1,0 +1,287 @@
+{
+  "id": "wf-invoice-intake",
+  "name": "01 - Invoice intake",
+  "active": true,
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "invoice-intake",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "3a17be25-91a9-5995-8071-5d08816f0bf8",
+      "name": "Webhook: invoice-intake",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "26972f84-7055-5894-a3dd-85c47255f87a"
+    },
+    {
+      "parameters": {
+        "jsCode": "function safeEqual(a, b) {\n  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;\n  let diff = 0;\n  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);\n  return diff === 0;\n}\nconst expected = $env.INTAKE_API_KEY || '';\nconst headers = $json.headers || {};\nconst authorised = expected.length >= 16 && safeEqual(String(headers['x-api-key'] || ''), expected);\nconst fail = (status, error, message) => [{ json: { ok: false, status, body: { error, message } } }];\nif (!authorised) return fail(401, 'unauthorized', 'missing or invalid X-API-Key');\nconst body = $json.body;\nif (body === null || typeof body !== 'object' || Array.isArray(body)) return fail(400, 'invalid_input', 'body must be a JSON object');\nconst text = body.text;\nif (typeof text !== 'string' || !text.trim()) return fail(400, 'invalid_input', \"'text' must be a non-empty string\");\nif (text.length > 20000) return fail(413, 'too_large', \"'text' exceeds 20000 characters\");\nconst source = typeof body.source === 'string' && body.source ? body.source.slice(0, 200) : 'n8n';\nconst STEP = 'invoice';\nconst idem = String(headers['idempotency-key'] || ('n8n-' + $execution.id + '-' + STEP));\nreturn [{ json: { ok: true, text, source, idempotencyKey: idem } }];"
+      },
+      "id": "a79715f7-4fb6-5acc-897b-0dd92648d5cf",
+      "name": "Authenticate + validate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "400d0001-db61-55d0-94a9-16070860b567",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "d92bf57c-bfc9-5be4-ab7b-a14092cdfb14",
+      "name": "Request OK?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        480,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.BRIDGE_URL }}/invoices/process",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-API-Key",
+              "value": "={{ $env.BRIDGE_API_KEY }}"
+            },
+            {
+              "name": "Idempotency-Key",
+              "value": "={{ $json.idempotencyKey }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ text: $json.text, source: $json.source }) }}"
+      },
+      "id": "dc890a87-ac89-581e-b568-904fd80d8324",
+      "name": "Bridge: process invoice",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        -100
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const r = $json;\nconst base = { decision: r.decision, codes: r.codes, invoice: r.invoice, source: r.source };\nif (r.decision === 'auto_approved') return [{ json: { status: 200, body: { ...base, next: 'none' } } }];\nreturn [{ json: { status: 202, body: { ...base, next: 'human_review', message: 'queued for a person to review' } } }];"
+      },
+      "id": "e16a4676-2111-5301-988c-03ed1a7e7d8c",
+      "name": "Shape result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        -160
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json.body }}",
+        "options": {
+          "responseCode": "={{ $json.status }}"
+        }
+      },
+      "id": "85d4b5e1-abd4-52c2-b878-bd4aa59d9727",
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        1200,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{ json: { status: 502, body: { error: 'upstream_unavailable', message: 'the invoice service did not answer; the request was retried and nothing was recorded twice' } } }];"
+      },
+      "id": "159d95b2-50fe-57fb-a951-464264a0cace",
+      "name": "Shape upstream error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        60
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json.body }}",
+        "options": {
+          "responseCode": "={{ $json.status }}"
+        }
+      },
+      "id": "0cb61c92-e630-5315-aef6-31201f474b23",
+      "name": "Respond 502",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        1200,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "errorMessage": "invoice service unavailable after retries"
+      },
+      "id": "ba94e179-432a-5dee-b5a3-2c1ba0f8be36",
+      "name": "Fail execution (alerts)",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        1440,
+        160
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook: invoice-intake": {
+      "main": [
+        [
+          {
+            "node": "Authenticate + validate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Authenticate + validate": {
+      "main": [
+        [
+          {
+            "node": "Request OK?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Request OK?": {
+      "main": [
+        [
+          {
+            "node": "Bridge: process invoice",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Bridge: process invoice": {
+      "main": [
+        [
+          {
+            "node": "Shape result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Shape upstream error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Shape result": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Shape upstream error": {
+      "main": [
+        [
+          {
+            "node": "Respond 502",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond 502": {
+      "main": [
+        [
+          {
+            "node": "Fail execution (alerts)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "wf-error-handler",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveExecutionProgress": false,
+    "executionTimeout": 120
+  },
+  "pinData": {},
+  "tags": [],
+  "meta": {
+    "templateCredsSetupCompleted": true
+  }
+}

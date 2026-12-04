@@ -1,0 +1,78 @@
+name: ci
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: unit and static tests
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        python: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: n8n-flujos-ia
+      - uses: actions/checkout@v4
+        with:
+          repository: crisvd/facturas-chile
+          path: facturas-chile
+      - uses: actions/checkout@v4
+        with:
+          repository: crisvd/agente-soporte-hitl
+          path: agente-soporte-hitl
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Bridge and workflow tests
+        working-directory: n8n-flujos-ia
+        run: python -m unittest discover -s tests -v
+      - name: Workflows are generated from the script
+        working-directory: n8n-flujos-ia
+        run: python tools/build_workflows.py --check
+
+  e2e:
+    name: end-to-end on real n8n
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: n8n-flujos-ia
+      - uses: actions/checkout@v4
+        with:
+          repository: crisvd/facturas-chile
+          path: facturas-chile
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Create a throw-away .env
+        working-directory: n8n-flujos-ia
+        run: |
+          {
+            echo "BRIDGE_API_KEY=ci-bridge-$(openssl rand -hex 12)"
+            echo "INTAKE_API_KEY=ci-intake-$(openssl rand -hex 12)"
+            echo "N8N_ENCRYPTION_KEY=ci-enc-$(openssl rand -hex 12)"
+            echo "ALERT_WEBHOOK_URL=http://host.docker.internal:8099/alert"
+            echo "BRIDGE_TODAY=2026-06-01"
+          } > .env
+      - name: Start the stack
+        working-directory: n8n-flujos-ia
+        run: docker compose up -d --build --wait --wait-timeout 300
+      - name: Wait for the webhooks to be registered
+        run: |
+          for i in $(seq 1 60); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:5678/webhook/invoice-intake -H 'Content-Type: application/json' -d '{}')
+            [ "$code" = "401" ] && exit 0
+            sleep 2
+          done
+          echo "webhook never became ready (last status $code)"; exit 1
+      - name: End-to-end test (with failure injection)
+        working-directory: n8n-flujos-ia
+        run: python tests/e2e.py --chaos
+      - name: Logs on failure
+        if: failure()
+        working-directory: n8n-flujos-ia
+        run: docker compose logs --tail=200

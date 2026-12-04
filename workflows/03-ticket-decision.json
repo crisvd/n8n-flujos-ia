@@ -1,0 +1,217 @@
+{
+  "id": "wf-ticket-decision",
+  "name": "03 - Ticket decision (human in the loop)",
+  "active": true,
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ticket-decision",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "476c1442-caa6-5fd5-baf8-97d2ddf6e15e",
+      "name": "Webhook: ticket-decision",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "6fa331b1-c2b4-5ec7-8e7c-bb5f0881d04e"
+    },
+    {
+      "parameters": {
+        "jsCode": "function safeEqual(a, b) {\n  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;\n  let diff = 0;\n  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);\n  return diff === 0;\n}\nconst expected = $env.INTAKE_API_KEY || '';\nconst headers = $json.headers || {};\nconst authorised = expected.length >= 16 && safeEqual(String(headers['x-api-key'] || ''), expected);\nconst fail = (status, error, message) => [{ json: { ok: false, status, body: { error, message } } }];\nif (!authorised) return fail(401, 'unauthorized', 'missing or invalid X-API-Key');\nconst body = $json.body;\nif (body === null || typeof body !== 'object' || Array.isArray(body)) return fail(400, 'invalid_input', 'body must be a JSON object');\nconst id = body.ticket_id;\nif (!Number.isInteger(id) || id < 1) return fail(400, 'invalid_input', \"'ticket_id' must be a positive integer\");\nif (!['approve', 'reject'].includes(body.action)) return fail(400, 'invalid_input', \"'action' must be 'approve' or 'reject'\");\nconst out = { action: body.action, reviewer_name: body.reviewer_name, reviewer_role: body.reviewer_role };\nif (body.action === 'reject') out.reason = body.reason;\nif (body.edited_text !== undefined) out.edited_text = body.edited_text;\n// The role is checked by the support service, not here: this flow cannot grant authority it does not have.\nconst STEP = 'decision-' + id;\nconst idem = String(headers['idempotency-key'] || ('n8n-' + $execution.id + '-' + STEP));\nreturn [{ json: { ok: true, ticketId: id, decision: out, idempotencyKey: idem } }];"
+      },
+      "id": "38a7df78-7c4a-52b2-b764-f65fd9f54ca6",
+      "name": "Authenticate + validate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "400d0001-db61-55d0-94a9-16070860b567",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "e3df82d6-7004-59a1-93bc-3a18eb4bf122",
+      "name": "Request OK?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        480,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.BRIDGE_URL }}/tickets/{{ $json.ticketId }}/decision",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-API-Key",
+              "value": "={{ $env.BRIDGE_API_KEY }}"
+            },
+            {
+              "name": "Idempotency-Key",
+              "value": "={{ $json.idempotencyKey }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.decision) }}",
+        "options": {
+          "timeout": 15000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "65a6a9d2-b15b-5d72-970c-839e683aab90",
+      "name": "Bridge: record decision",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const r = $json;\nconst ok = r.statusCode === 200;\nif (r.statusCode >= 500) return [{ json: { status: 502, body: { error: 'upstream_error', message: 'the support service failed; retry with the same Idempotency-Key' } } }];\nif (!ok) return [{ json: { status: r.statusCode, body: r.body } }];\nconst t = r.body;\nreturn [{ json: { status: 200, body: { ticket_id: t.id, state: t.state,\n  result: t.state === 'SENT' ? 'reply sent' : 'closed without sending' } } }];"
+      },
+      "id": "3f16aec8-23c7-522d-9a47-815a386afa56",
+      "name": "Pass the answer on",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json.body }}",
+        "options": {
+          "responseCode": "={{ $json.status }}"
+        }
+      },
+      "id": "ad86ea3c-ebec-5874-a6f8-362ec72c8946",
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        1200,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook: ticket-decision": {
+      "main": [
+        [
+          {
+            "node": "Authenticate + validate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Authenticate + validate": {
+      "main": [
+        [
+          {
+            "node": "Request OK?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Request OK?": {
+      "main": [
+        [
+          {
+            "node": "Bridge: record decision",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Bridge: record decision": {
+      "main": [
+        [
+          {
+            "node": "Pass the answer on",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pass the answer on": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "wf-error-handler",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveExecutionProgress": false,
+    "executionTimeout": 120
+  },
+  "pinData": {},
+  "tags": [],
+  "meta": {
+    "templateCredsSetupCompleted": true
+  }
+}

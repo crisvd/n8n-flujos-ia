@@ -1,0 +1,290 @@
+{
+  "id": "wf-daily-report",
+  "name": "04 - Daily report (read-only)",
+  "active": true,
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 8 * * 1-5"
+            }
+          ]
+        }
+      },
+      "id": "6d130df7-33e2-5c6b-aa17-545504828513",
+      "name": "Every day 08:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "ec420931-1a67-5812-9fd8-0ba9ed61abae",
+      "name": "Run manually",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.BRIDGE_URL }}/metrics",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-API-Key",
+              "value": "={{ $env.BRIDGE_API_KEY }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "f4635287-48ab-505f-82c5-2946bcac5f59",
+      "name": "Bridge: metrics",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        80
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.BRIDGE_URL }}/tickets/pending",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-API-Key",
+              "value": "={{ $env.BRIDGE_API_KEY }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "c0f3588e-3a31-563a-8d0a-02bcb732390b",
+      "name": "Bridge: pending tickets",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        80
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.BRIDGE_URL }}/invoices/review-queue",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-API-Key",
+              "value": "={{ $env.BRIDGE_API_KEY }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "74747030-930c-5c04-9975-75013511630d",
+      "name": "Bridge: invoice review queue",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        80
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const m = $('Bridge: metrics').first().json;\nconst pending = $('Bridge: pending tickets').first().json.items || [];\nconst queue = $('Bridge: invoice review queue').first().json.items || [];\nconst pct = (v) => v === null || v === undefined ? 'n/a' : Math.round(v * 100) + '%';\nconst lines = [\n  '*Daily operations report*',\n  `Tickets: ${m.tickets} | automated: ${pct(m.automation_rate)} | escalated: ${pct(m.escalation_rate)}`,\n  `Human review: approval ${pct(m.approval_rate)}, edits ${pct(m.edit_rate_among_approved)}, rejection ${pct(m.rejection_rate)}`,\n  `SLA breaches: ${m.sla_breaches} (${m.open_tickets_past_sla} still open) | oldest pending: ${m.oldest_pending_minutes} min`,\n  `Waiting for a person: ${pending.length} ticket(s), ${queue.length} invoice(s)`,\n  `Invoices processed: ${JSON.stringify(m.invoices)}`,\n];\nconst alerts = [];\nif (m.open_tickets_past_sla > 0) alerts.push(`${m.open_tickets_past_sla} ticket(s) already past SLA`);\nif (queue.length >= 10) alerts.push(`invoice review queue has ${queue.length} items`);\nreturn [{ json: { text: lines.join('\\n'), alerts, hasWebhook: Boolean($env.ALERT_WEBHOOK_URL) } }];"
+      },
+      "id": "2d912384-ff45-5ee0-9a58-bef45f802b4a",
+      "name": "Build report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "502bd577-c1c9-5ef9-8cbe-3b51efe66e4f",
+              "leftValue": "={{ $json.hasWebhook }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "c7aed3e5-01a1-5442-a4d9-1767f26f642b",
+      "name": "Alert URL configured?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1200,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.ALERT_WEBHOOK_URL }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ text: $json.text + ($json.alerts.length ? '\\nALERTS: ' + $json.alerts.join('; ') : '') }) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "c32299e1-5992-5c56-a348-ffea07f62137",
+      "name": "Send report",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1440,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    }
+  ],
+  "connections": {
+    "Every day 08:00": {
+      "main": [
+        [
+          {
+            "node": "Bridge: metrics",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run manually": {
+      "main": [
+        [
+          {
+            "node": "Bridge: metrics",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Bridge: metrics": {
+      "main": [
+        [
+          {
+            "node": "Bridge: pending tickets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Bridge: pending tickets": {
+      "main": [
+        [
+          {
+            "node": "Bridge: invoice review queue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Bridge: invoice review queue": {
+      "main": [
+        [
+          {
+            "node": "Build report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build report": {
+      "main": [
+        [
+          {
+            "node": "Alert URL configured?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Alert URL configured?": {
+      "main": [
+        [
+          {
+            "node": "Send report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "wf-error-handler",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveExecutionProgress": false,
+    "executionTimeout": 120
+  },
+  "pinData": {},
+  "tags": [],
+  "meta": {
+    "templateCredsSetupCompleted": true
+  }
+}
